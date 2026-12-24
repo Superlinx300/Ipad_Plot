@@ -35,7 +35,7 @@ html,body{touch-action:pan-x pan-y}button,select{touch-action:manipulation}
 <div id="app">
 <svg id="ret" viewBox="0 0 1000 1000" role="img" aria-label="Reticolo: tocca per segnare un colpo"></svg>
 <div id="side">
-  <select id="dist" aria-label="Distanza"><option value="300y">300 yd</option><option value="500y">500 yd</option><option value="600y">600 yd</option><option value="800">800 yd</option><option value="900">900 yd</option><option value="1000">1000 yd</option><option value="300m">300 m</option><option value="500m">500 m</option><option value="600m">600 m</option></select>
+  <select id="dist" aria-label="Distanza"><option value="300y">300 yd</option><option value="500y">500 yd</option><option value="600y">600 yd</option><option value="800">800 yd</option><option value="900">900 yd</option><option value="1000">1000 yd</option><option value="300m">300 m</option><option value="500m">500 m</option><option value="600m">600 m</option><option value="200m22">200 m .22LR</option></select>
   <div class="row"><button id="zout" aria-label="Rimpicciolisci">−</button><button id="zin" aria-label="Ingrandisci">+</button><button id="zall">Tutto</button></div>
   <div class="small" id="info"></div>
   <div class="box" aria-live="polite">
@@ -60,12 +60,15 @@ const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
 const KEY='plot-allenamento-v1';
 const C=500, R=485; // unità del disegno
 // diametri in mm (V,5,4,3,2) bersagli ICFRA F-Class corta distanza
-const SHORT={'300y':[32,65,130,260,390],'500y':[65,130,260,600,915],'600y':[72,145,290,600,915],'300m':[35,70,140,280,420],'500m':[72,145,290,660,1000],'600m':[80,160,320,660,1000]};
+const CARD={'200m22':500}; // lato del cartello quadrato in mm: un foro fuori dai cerchi vale 1
+const SHORT={'200m22':[30,60,120,180,240],'300y':[32,65,130,260,390],'500y':[65,130,260,600,915],'600y':[72,145,290,600,915],'300m':[35,70,140,280,420],'500m':[72,145,290,660,1000],'600m':[80,160,320,660,1000]};
 const LONG=[2.5,5,10,16,22]; // raggi in pollici, 800-1000 yd
 let RINGS,IN;
-const yards=d=>String(d).endsWith('m')?parseFloat(d)/0.9144:parseFloat(d);
-const dname=d=>parseFloat(d)+(String(d).endsWith('m')?' m':' yd');
-function setTarget(){const r=SHORT[state.d]?SHORT[state.d].map(x=>x/2/25.4):LONG;RINGS=r.map((v,i)=>[v,['V','5','4','3','2'][i]]);IN=R/r[4]}
+const metric=d=>String(d).includes('m');
+const yards=d=>metric(d)?parseFloat(d)/0.9144:parseFloat(d);
+const dname=d=>parseFloat(d)+(metric(d)?' m':' yd')+(CARD[d]?' .22LR':'');
+let HALF=0; // mezzo lato del cartello, in pollici (0 = nessun cartello)
+function setTarget(){const r=SHORT[state.d]?SHORT[state.d].map(x=>x/2/25.4):LONG;RINGS=r.map((v,i)=>[v,['V','5','4','3','2'][i]]);HALF=CARD[state.d]?CARD[state.d]/2/25.4:0;IN=R/(HALF||r[4])}
 let state={d:1000,series:{}};
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.series)state=s}catch(e){}
 state.ids=state.ids||{};state.notes=state.notes||{};
@@ -81,22 +84,23 @@ function corrText(x,y){
   if(b)out.push(b+(y>0?' U':' D'));
   return out.join(' · ')||'nessuna';
 }
-function score(s){setTarget();const r=Math.hypot(s.x,s.y)*clickIn(state.d);const h=RINGS.find(g=>r<=g[0]);return h?h[1]:'0'}
+function score(s){setTarget();const r=Math.hypot(s.x,s.y)*clickIn(state.d);const h=RINGS.find(g=>r<=g[0]);if(h)return h[1];return HALF&&Math.max(Math.abs(s.x),Math.abs(s.y))*clickIn(state.d)<=HALF?'1':'0'}
 let preview=null;const view={z:1,x:0,y:0};
 function draw(){
   setTarget();
   const svg=$('ret');svg.textContent='';const k=1/Math.sqrt(view.z);
   const p=clickIn(state.d)*IN, n=Math.floor(R/p);
-  const clip=el('clipPath',{id:'cp'});clip.append(el('circle',{cx:C,cy:C,r:R}));svg.append(clip);
+  const clip=el('clipPath',{id:'cp'});clip.append(el(HALF?'rect':'circle',HALF?{x:C-R,y:C-R,width:2*R,height:2*R}:{cx:C,cy:C,r:R}));svg.append(clip);
   svg.append(el('rect',{x:0,y:0,width:1000,height:1000,fill:'#fff'}));
+  const label=(x,y,t,s)=>svg.append(el('text',{x,y,'text-anchor':'middle','dominant-baseline':'central','font-size':s*k,'font-weight':800,fill:'#000',stroke:'#fff','stroke-width':6*k,'paint-order':'stroke'},t));
   const g=el('g',{'clip-path':'url(#cp)'});
   for(let i=-n;i<=n;i++){
     const big=i%4===0,a={stroke:i===0?'#000':big?'#333':'#aaa','stroke-width':i===0?3:big?1.6:.8},v=C+i*p;
     g.append(el('line',{x1:v,y1:0,x2:v,y2:1000,...a}),el('line',{x1:0,y1:v,x2:1000,y2:v,...a}));
   }
   svg.append(g);
+  if(HALF){svg.append(el('rect',{x:C-R,y:C-R,width:2*R,height:2*R,fill:'none',stroke:'#000','stroke-width':3}));const q=(RINGS[4][0]*IN/Math.SQRT2+R)/2;label(C-q,C+q,'1',32*k)}
   for(const [r] of RINGS)svg.append(el('circle',{cx:C,cy:C,r:r*IN,fill:'none',stroke:'#000','stroke-width':2.4}));
-  const label=(x,y,t,s)=>svg.append(el('text',{x,y,'text-anchor':'middle','dominant-baseline':'central','font-size':s*k,'font-weight':800,fill:'#000',stroke:'#fff','stroke-width':6*k,'paint-order':'stroke'},t));
   for(let k=4;k*p<R-15;k+=4){label(C-k*p,C,'R'+k,19);label(C+k*p,C,'L'+k,19);label(C,C-k*p,'D'+k,19);label(C,C+k*p,'U'+k,19)}
   for(let i=1;i<5;i++){const q=(RINGS[i-1][0]+RINGS[i][0])/2*IN/Math.SQRT2;label(C-q,C+q,RINGS[i][1],32*k)}
   const list=shots().map((s,i)=>({...s,n:i+1,last:i===shots().length-1}));
@@ -132,7 +136,7 @@ const svg=$('ret');let pen=false,active=null,activePen=false;
 function at(e){
   const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
   const p=clickIn(state.d)*IN;
-  return{x:(pt.x-C)/p,y:(pt.y-C)/p,out:Math.hypot(pt.x-C,pt.y-C)>R};
+  return{x:(pt.x-C)/p,y:(pt.y-C)/p,out:HALF?Math.max(Math.abs(pt.x-C),Math.abs(pt.y-C))>R:Math.hypot(pt.x-C,pt.y-C)>R};
 }
 const touches=new Map();let pinch=null;
 function applyView(){
