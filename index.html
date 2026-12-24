@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Plot di allenamento</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Plot">
+<link rel="apple-touch-icon" href="icona.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#111;font:16px/1.3 system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#app{display:flex;gap:12px;padding:10px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+#ret{width:min(100vw - 20px,100vh - 20px,820px);aspect-ratio:1;touch-action:none;display:block}
+#side{flex:1 1 280px;max-width:380px;display:flex;flex-direction:column;gap:10px}
+button{font:700 17px system-ui,sans-serif;min-height:48px;border:2px solid #111;border-radius:8px;background:#fff;color:#111;padding:0 10px}
+button.on{background:#111;color:#fff}
+button:disabled{opacity:.35}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.box{border:2px solid #111;border-radius:8px;padding:10px}
+.big{font-size:28px;font-weight:800}
+input{width:100%;font:16px system-ui,sans-serif;min-height:44px;border:2px solid #111;border-radius:8px;padding:0 10px;-webkit-user-select:text;user-select:text}
+#arch{display:flex;flex-direction:column;gap:6px}#arch .row{align-items:center}#arch span{flex:3;font-size:14px}#arch button{font-size:14px;min-height:40px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{border-bottom:1px solid #999;padding:5px 2px;text-align:center}
+.small{font-size:13px;color:#444}
+@media (orientation:landscape){#app{flex-wrap:nowrap}#ret{flex:none;width:min(100vw - 320px,100vh - 20px,820px)}#side{flex:0 0 280px}}
+</style>
+</head>
+<body>
+<div id="app">
+<svg id="ret" viewBox="0 0 1000 1000" role="img" aria-label="Reticolo: tocca per segnare un colpo"></svg>
+<div id="side">
+  <div class="row" id="dist"><button data-d="800">800 yd</button><button data-d="900">900 yd</button><button data-d="1000">1000 yd</button></div>
+  <div class="small" id="info"></div>
+  <div class="box" aria-live="polite">
+    <div class="small" id="lastTitle">Tocca il reticolo per segnare il colpo</div>
+    <div class="big" id="corr">–</div>
+    <div class="row"><button id="apply" disabled>Ho dato i click</button><button id="undo" disabled>Annulla colpo</button></div>
+  </div>
+  <div class="box">
+    <div class="small">Click dati dall'inizio della serie</div>
+    <div class="big" id="sight">0</div>
+  </div>
+  <div class="box"><table><thead><tr><th>Colpo</th><th>Punti</th><th>Correzione</th><th>Dati</th></tr></thead><tbody id="list"></tbody></table><div id="total" class="small"></div></div>
+  <input id="note" placeholder="Poligono, proiettile, vento, note" aria-label="Note della serie">
+  <div class="row"><button id="store" class="on">Salva serie</button></div>
+  <div class="box"><div class="small" id="archTitle">Serie salvate</div><div id="arch"></div><div class="row"><button id="export">Esporta tutte (CSV)</button></div></div>
+  <div class="row"><button id="copy">Copia CSV</button><button id="reset">Nuova serie</button></div>
+  <div class="small" id="msg">I punti sono stimati dalla posizione del tocco. Solo per allenamento.</div>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
+const KEY='plot-allenamento-v1';
+const RINGS=[[2.5,'V'],[5,'5'],[10,'4'],[16,'3'],[22,'2']]; // raggi in pollici
+const C=500, R=485, IN=R/22; // unità del disegno per pollice
+let state={d:1000,series:{800:[],900:[],1000:[]}};
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.series)state=s}catch(e){}
+state.ids=state.ids||{};state.notes=state.notes||{};
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){$('msg').textContent='Attenzione: i dati non vengono salvati su questo dispositivo.'}}
+const clickIn=d=>d*0.010472/8;
+const shots=()=>state.series[state.d];
+const it=n=>n.toFixed(2).replace('.',',');
+function el(tag,a,text){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(text!==undefined)e.textContent=text;return e}
+// x>0 = colpo a destra, y>0 = colpo basso (in click)
+function corrText(x,y){
+  const a=Math.round(Math.abs(x)),b=Math.round(Math.abs(y)),out=[];
+  if(a)out.push(a+(x>0?' L':' R'));
+  if(b)out.push(b+(y>0?' U':' D'));
+  return out.join(' · ')||'nessuna';
+}
+function score(s){const r=Math.hypot(s.x,s.y)*clickIn(state.d);const h=RINGS.find(g=>r<=g[0]);return h?h[1]:'0'}
+let preview=null;
+function draw(){
+  const svg=$('ret');svg.textContent='';
+  const p=clickIn(state.d)*IN, n=Math.floor(R/p);
+  const clip=el('clipPath',{id:'cp'});clip.append(el('circle',{cx:C,cy:C,r:R}));svg.append(clip);
+  svg.append(el('rect',{x:0,y:0,width:1000,height:1000,fill:'#fff'}));
+  const g=el('g',{'clip-path':'url(#cp)'});
+  for(let i=-n;i<=n;i++){
+    const big=i%4===0,a={stroke:i===0?'#000':big?'#333':'#aaa','stroke-width':i===0?3:big?1.6:.8},v=C+i*p;
+    g.append(el('line',{x1:v,y1:0,x2:v,y2:1000,...a}),el('line',{x1:0,y1:v,x2:1000,y2:v,...a}));
+  }
+  svg.append(g);
+  for(const [r] of RINGS)svg.append(el('circle',{cx:C,cy:C,r:r*IN,fill:'none',stroke:'#000','stroke-width':2.4}));
+  const label=(x,y,t,s)=>svg.append(el('text',{x,y,'text-anchor':'middle','dominant-baseline':'central','font-size':s,'font-weight':800,fill:'#000',stroke:'#fff','stroke-width':6,'paint-order':'stroke'},t));
+  for(let k=4;k*p<R-15;k+=4){label(C-k*p,C,'R'+k,19);label(C+k*p,C,'L'+k,19);label(C,C-k*p,'D'+k,19);label(C,C+k*p,'U'+k,19)}
+  for(const [r,t] of [[3.75,'5'],[7.5,'4'],[13,'3'],[19,'2']]){const q=r*IN/Math.SQRT2;label(C-q,C+q,t,32)}
+  const list=shots().map((s,i)=>({...s,n:i+1,last:i===shots().length-1}));
+  if(preview)list.push({...preview,n:shots().length+1,prev:true});
+  for(const s of list){
+    const x=C+s.x*p,y=C+s.y*p;
+    svg.append(el('circle',{cx:x,cy:y,r:15,fill:s.prev?'#fff':s.last?'#d9480f':'#1c4fa0',stroke:s.prev?'#d9480f':'#fff','stroke-width':3}));
+    svg.append(el('text',{x,y,'text-anchor':'middle','dominant-baseline':'central','font-size':17,'font-weight':800,fill:s.prev?'#111':'#fff'},s.n));
+  }
+}
+function render(){
+  draw();
+  if(document.activeElement!==$('note'))$('note').value=state.notes[state.d]||'';
+  for(const b of $('dist').children)b.classList.toggle('on',+b.dataset.d===state.d);
+  $('info').textContent='1 click = 1/8 MOA = '+it(clickIn(state.d)*2.54)+' cm';
+  const l=shots(),last=l[l.length-1];
+  const shown=preview||last;
+  $('lastTitle').textContent=preview?'Colpo '+(l.length+1)+': correzione':last?'Colpo '+l.length+': correzione proposta':'Tocca il reticolo per segnare il colpo';
+  $('corr').textContent=shown?corrText(shown.x,shown.y):'–';
+  $('apply').disabled=!last||last.done||corrText(last.x,last.y)==='nessuna';
+  $('apply').textContent=last&&last.done?'Click registrati ✓':'Ho dato i click';
+  $('undo').disabled=!last;
+  let h=0,v=0;
+  for(const s of l)if(s.done){h-=Math.round(s.x);v-=Math.round(s.y)}
+  $('sight').textContent=[h?Math.abs(h)+(h<0?' L':' R'):'',v?Math.abs(v)+(v<0?' U':' D'):''].filter(Boolean).join(' · ')||'0';
+  const tb=$('list');tb.textContent='';
+  l.map((s,i)=>[i+1,score(s),corrText(s.x,s.y),s.done?'✓':'–']).reverse().forEach(row=>{
+    const tr=tb.insertRow();row.forEach(c=>tr.insertCell().textContent=c)});
+  const pts=l.reduce((t,s)=>t+({V:5}[score(s)]??+score(s)),0),vs=l.filter(s=>score(s)==='V').length;
+  $('total').textContent=l.length?'Totale: '+pts+' punti, '+vs+' V su '+l.length+' colpi':'';
+}
+const svg=$('ret');let pen=false,active=null;
+function at(e){
+  const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  const p=clickIn(state.d)*IN;
+  return{x:(pt.x-C)/p,y:(pt.y-C)/p,out:Math.hypot(pt.x-C,pt.y-C)>R};
+}
+svg.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='pen')pen=true; else if(pen&&e.pointerType==='touch')return; // ignora il palmo
+  if(active!==null)return;
+  const s=at(e);if(s.out)return;
+  active=e.pointerId;try{svg.setPointerCapture(active)}catch(x){}
+  preview=s;render();
+});
+svg.addEventListener('pointermove',e=>{if(e.pointerId!==active)return;const s=at(e);if(!s.out){preview=s;render()}});
+svg.addEventListener('pointerup',e=>{if(e.pointerId!==active)return;active=null;shots().push({x:preview.x,y:preview.y,done:false,t:Date.now()});preview=null;save();render()});
+svg.addEventListener('pointercancel',e=>{if(e.pointerId!==active)return;active=null;preview=null;render()});
+$('dist').addEventListener('click',e=>{const d=+e.target.dataset.d;if(d){state.d=d;save();render()}});
+$('apply').addEventListener('click',()=>{const l=shots();l[l.length-1].done=true;save();render()});
+$('undo').addEventListener('click',()=>{shots().pop();save();render()});
+let armed=0;
+$('reset').addEventListener('click',()=>{
+  const b=$('reset');
+  if(!armed){b.textContent='Tocca ancora per cancellare';armed=setTimeout(()=>{armed=0;b.textContent='Nuova serie'},3000);return}
+  clearTimeout(armed);armed=0;b.textContent='Nuova serie';state.series[state.d]=[];delete state.ids[state.d];state.notes[state.d]='';save();render();
+});
+$('copy').addEventListener('click',()=>{
+  const csv=['colpo;distanza_yd;punti;x_click;y_click;correzione;data_ora',
+    ...shots().map((s,i)=>[i+1,state.d,score(s),it(s.x),it(s.y),corrText(s.x,s.y),new Date(s.t).toLocaleString('it-IT')].join(';'))].join('\n');
+  const fail=()=>$('msg').textContent='Copia non riuscita su questo dispositivo.';
+  try{navigator.clipboard.writeText(csv).then(()=>$('msg').textContent='Serie copiata: incollala in Numbers o in una nota.',fail)}catch(e){fail()}
+});
+// ---- archivio: nell'account (db) oppure, se non disponibile, solo su questo dispositivo
+const say=t=>$('msg').textContent=t;
+function localArchive(){return (state.local||[]).slice().sort((a,b)=>b.t-a.t)}
+const allSeries=localArchive;
+function showArchive(){
+  const list=allSeries(),box=$('arch');box.textContent='';
+  $('archTitle').textContent='Serie salvate su questo iPad ('+list.length+')';
+  for(const r of list){
+    const row=document.createElement('div');row.className='row';
+    const sp=document.createElement('span');
+    sp.textContent=new Date(r.t).toLocaleString('it-IT',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})+' · '+r.d+' yd · '+r.shots.length+' colpi'+(r.note?' · '+r.note:'');
+    const open=document.createElement('button');open.textContent='Apri';
+    open.onclick=()=>{
+      const cur=state.series[r.d];
+      if(cur.length&&state.ids[r.d]!==r.id&&!open.dataset.ok){open.dataset.ok=1;open.textContent='Sostituire?';say('La serie in corso a '+r.d+' yd verrà sostituita. Salvala prima, oppure tocca ancora.');return}
+      state.d=r.d;state.series[r.d]=r.shots.map(x=>({...x}));state.ids[r.d]=r.id;state.notes[r.d]=r.note||'';save();render();showArchive();
+    };
+    row.append(sp,open);box.append(row);
+  }
+  $('export').disabled=!list.length;
+}
+$('note').addEventListener('input',()=>{state.notes[state.d]=$('note').value;save()});
+$('store').addEventListener('click',()=>{
+  if(!shots().length){say('Segna almeno un colpo prima di salvare.');return}
+  const d=state.d,id=state.ids[d]||String(Date.now());
+  const rec={id,t:+id,d,note:state.notes[d]||'',shots:shots().map(x=>({x:x.x,y:x.y,done:x.done,t:x.t}))};
+  state.ids[d]=id;state.local=(state.local||[]).filter(r=>r.id!==id).concat(rec);
+  say('Serie salvata su questo iPad.');save();showArchive();
+});
+function csvAll(){
+  const list=allSeries(),out=['serie;distanza_yd;note;colpo;x_click;y_click;correzione;click_dati'];
+  for(const r of list)r.shots.forEach((s,i)=>out.push([new Date(r.t).toLocaleString('it-IT'),r.d,String(r.note||'').replace(/[;\n]/g,' '),i+1,it(s.x),it(s.y),corrText(s.x,s.y),s.done?'si':'no'].join(';')));
+  return out.join('\n');
+}
+$('export').addEventListener('click',async()=>{
+  const file=new File(['\ufeff'+csvAll()],'serie-allenamento.csv',{type:'text/csv'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});say('File CSV esportato.')}
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();say('File CSV scaricato.')}
+  }catch(e){say('Esportazione annullata o non riuscita.')}
+});
+render();showArchive();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
