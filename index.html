@@ -26,13 +26,15 @@ table{width:100%;border-collapse:collapse;font-size:15px}
 th,td{border-bottom:1px solid #999;padding:5px 2px;text-align:center}
 .small{font-size:13px;color:#444}
 @media (orientation:landscape){#app{flex-wrap:nowrap}#ret{flex:none;width:min(100vw - 320px,100vh - 20px,820px)}#side{flex:0 0 280px}}
+select{font:700 18px system-ui,sans-serif;min-height:48px;border:2px solid #111;border-radius:8px;background:#fff;color:#111;padding:0 10px;width:100%}
 </style>
 </head>
 <body>
 <div id="app">
 <svg id="ret" viewBox="0 0 1000 1000" role="img" aria-label="Reticolo: tocca per segnare un colpo"></svg>
 <div id="side">
-  <div class="row" id="dist"><button data-d="800">800 yd</button><button data-d="900">900 yd</button><button data-d="1000">1000 yd</button></div>
+  <select id="dist" aria-label="Distanza"><option value="300y">300 yd</option><option value="500y">500 yd</option><option value="600y">600 yd</option><option value="800">800 yd</option><option value="900">900 yd</option><option value="1000">1000 yd</option><option value="300m">300 m</option><option value="500m">500 m</option><option value="600m">600 m</option></select>
+  <div class="row"><button id="zout" aria-label="Rimpicciolisci">−</button><button id="zin" aria-label="Ingrandisci">+</button><button id="zall">Tutto</button></div>
   <div class="small" id="info"></div>
   <div class="box" aria-live="polite">
     <div class="small" id="lastTitle">Tocca il reticolo per segnare il colpo</div>
@@ -54,14 +56,20 @@ th,td{border-bottom:1px solid #999;padding:5px 2px;text-align:center}
 <script>
 const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
 const KEY='plot-allenamento-v1';
-const RINGS=[[2.5,'V'],[5,'5'],[10,'4'],[16,'3'],[22,'2']]; // raggi in pollici
-const C=500, R=485, IN=R/22; // unità del disegno per pollice
-let state={d:1000,series:{800:[],900:[],1000:[]}};
+const C=500, R=485; // unità del disegno
+// diametri in mm (V,5,4,3,2) bersagli ICFRA F-Class corta distanza
+const SHORT={'300y':[32,65,130,260,390],'500y':[65,130,260,600,915],'600y':[72,145,290,600,915],'300m':[35,70,140,280,420],'500m':[72,145,290,660,1000],'600m':[80,160,320,660,1000]};
+const LONG=[2.5,5,10,16,22]; // raggi in pollici, 800-1000 yd
+let RINGS,IN;
+const yards=d=>String(d).endsWith('m')?parseFloat(d)/0.9144:parseFloat(d);
+const dname=d=>parseFloat(d)+(String(d).endsWith('m')?' m':' yd');
+function setTarget(){const r=SHORT[state.d]?SHORT[state.d].map(x=>x/2/25.4):LONG;RINGS=r.map((v,i)=>[v,['V','5','4','3','2'][i]]);IN=R/r[4]}
+let state={d:1000,series:{}};
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.series)state=s}catch(e){}
 state.ids=state.ids||{};state.notes=state.notes||{};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){$('msg').textContent='Attenzione: i dati non vengono salvati su questo dispositivo.'}}
-const clickIn=d=>d*0.010472/8;
-const shots=()=>state.series[state.d];
+const clickIn=d=>yards(d)*0.010472/8;
+const shots=()=>state.series[state.d]||(state.series[state.d]=[]);
 const it=n=>n.toFixed(2).replace('.',',');
 function el(tag,a,text){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(text!==undefined)e.textContent=text;return e}
 // x>0 = colpo a destra, y>0 = colpo basso (in click)
@@ -71,10 +79,11 @@ function corrText(x,y){
   if(b)out.push(b+(y>0?' U':' D'));
   return out.join(' · ')||'nessuna';
 }
-function score(s){const r=Math.hypot(s.x,s.y)*clickIn(state.d);const h=RINGS.find(g=>r<=g[0]);return h?h[1]:'0'}
-let preview=null;
+function score(s){setTarget();const r=Math.hypot(s.x,s.y)*clickIn(state.d);const h=RINGS.find(g=>r<=g[0]);return h?h[1]:'0'}
+let preview=null;const view={z:1,x:0,y:0};
 function draw(){
-  const svg=$('ret');svg.textContent='';
+  setTarget();
+  const svg=$('ret');svg.textContent='';const k=1/Math.sqrt(view.z);
   const p=clickIn(state.d)*IN, n=Math.floor(R/p);
   const clip=el('clipPath',{id:'cp'});clip.append(el('circle',{cx:C,cy:C,r:R}));svg.append(clip);
   svg.append(el('rect',{x:0,y:0,width:1000,height:1000,fill:'#fff'}));
@@ -85,21 +94,21 @@ function draw(){
   }
   svg.append(g);
   for(const [r] of RINGS)svg.append(el('circle',{cx:C,cy:C,r:r*IN,fill:'none',stroke:'#000','stroke-width':2.4}));
-  const label=(x,y,t,s)=>svg.append(el('text',{x,y,'text-anchor':'middle','dominant-baseline':'central','font-size':s,'font-weight':800,fill:'#000',stroke:'#fff','stroke-width':6,'paint-order':'stroke'},t));
+  const label=(x,y,t,s)=>svg.append(el('text',{x,y,'text-anchor':'middle','dominant-baseline':'central','font-size':s*k,'font-weight':800,fill:'#000',stroke:'#fff','stroke-width':6*k,'paint-order':'stroke'},t));
   for(let k=4;k*p<R-15;k+=4){label(C-k*p,C,'R'+k,19);label(C+k*p,C,'L'+k,19);label(C,C-k*p,'D'+k,19);label(C,C+k*p,'U'+k,19)}
-  for(const [r,t] of [[3.75,'5'],[7.5,'4'],[13,'3'],[19,'2']]){const q=r*IN/Math.SQRT2;label(C-q,C+q,t,32)}
+  for(let i=1;i<5;i++){const q=(RINGS[i-1][0]+RINGS[i][0])/2*IN/Math.SQRT2;label(C-q,C+q,RINGS[i][1],32*k)}
   const list=shots().map((s,i)=>({...s,n:i+1,last:i===shots().length-1}));
   if(preview)list.push({...preview,n:shots().length+1,prev:true});
   for(const s of list){
     const x=C+s.x*p,y=C+s.y*p;
-    svg.append(el('circle',{cx:x,cy:y,r:15,fill:s.prev?'#fff':s.last?'#d9480f':'#1c4fa0',stroke:s.prev?'#d9480f':'#fff','stroke-width':3}));
-    svg.append(el('text',{x,y,'text-anchor':'middle','dominant-baseline':'central','font-size':17,'font-weight':800,fill:s.prev?'#111':'#fff'},s.n));
+    svg.append(el('circle',{cx:x,cy:y,r:15*k,fill:s.prev?'#fff':s.last?'#d9480f':'#1c4fa0',stroke:s.prev?'#d9480f':'#fff','stroke-width':3*k}));
+    svg.append(el('text',{x,y,'text-anchor':'middle','dominant-baseline':'central','font-size':17*k,'font-weight':800,fill:s.prev?'#111':'#fff'},s.n));
   }
 }
 function render(){
   draw();
   if(document.activeElement!==$('note'))$('note').value=state.notes[state.d]||'';
-  for(const b of $('dist').children)b.classList.toggle('on',+b.dataset.d===state.d);
+  $('dist').value=String(state.d);
   $('info').textContent='1 click = 1/8 MOA = '+it(clickIn(state.d)*2.54)+' cm';
   const l=shots(),last=l[l.length-1];
   const shown=preview||last;
@@ -117,23 +126,64 @@ function render(){
   const pts=l.reduce((t,s)=>t+({V:5}[score(s)]??+score(s)),0),vs=l.filter(s=>score(s)==='V').length;
   $('total').textContent=l.length?'Totale: '+pts+' punti, '+vs+' V su '+l.length+' colpi':'';
 }
-const svg=$('ret');let pen=false,active=null;
+const svg=$('ret');let pen=false,active=null,activePen=false;
 function at(e){
   const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
   const p=clickIn(state.d)*IN;
   return{x:(pt.x-C)/p,y:(pt.y-C)/p,out:Math.hypot(pt.x-C,pt.y-C)>R};
 }
+const touches=new Map();let pinch=null;
+function applyView(){
+  const w=1000/view.z;
+  view.x=Math.min(Math.max(view.x,0),1000-w);view.y=Math.min(Math.max(view.y,0),1000-w);
+  svg.setAttribute('viewBox',view.x+' '+view.y+' '+w+' '+w);
+}
+// cambia ingrandimento tenendo fermo il punto del disegno sotto (fx,fy), frazioni del riquadro
+function zoomTo(z,px,py,fx,fy){view.z=Math.min(Math.max(z,1),6);view.x=px-fx*1000/view.z;view.y=py-fy*1000/view.z;applyView();render()}
+function step(f){
+  // centra sull'ultimo colpo, se c'è
+  const l=shots(),last=l[l.length-1],w=1000/view.z,p=clickIn(state.d)*IN;
+  const cx=last?C+last.x*p:view.x+w/2,cy=last?C+last.y*p:view.y+w/2;
+  zoomTo(view.z*f,cx,cy,.5,.5);
+}
+function reset(){view.z=1;view.x=view.y=0;applyView()}
+function two(){
+  const [a,b]=[...touches.values()],r=svg.getBoundingClientRect();
+  return{d:Math.hypot(a.x-b.x,a.y-b.y),fx:((a.x+b.x)/2-r.left)/r.width,fy:((a.y+b.y)/2-r.top)/r.height};
+}
 svg.addEventListener('pointerdown',e=>{
-  if(e.pointerType==='pen')pen=true; else if(pen&&e.pointerType==='touch')return; // ignora il palmo
+  if(e.pointerType==='touch'){
+    touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(touches.size===2&&(active===null||!activePen)){ // due dita: zoom
+      active=null;preview=null;const t=two(),w=1000/view.z;
+      pinch={d:t.d,z:view.z,px:view.x+t.fx*w,py:view.y+t.fy*w};render();return;
+    }
+    if(pen||pinch||touches.size>1)return; // ignora il palmo
+  }else if(e.pointerType==='pen'){pen=true;pinch=null;if(active!==null&&!activePen)active=null}
   if(active!==null)return;
   const s=at(e);if(s.out)return;
-  active=e.pointerId;try{svg.setPointerCapture(active)}catch(x){}
+  active=e.pointerId;activePen=e.pointerType==='pen';try{svg.setPointerCapture(active)}catch(x){}
   preview=s;render();
 });
-svg.addEventListener('pointermove',e=>{if(e.pointerId!==active)return;const s=at(e);if(!s.out){preview=s;render()}});
-svg.addEventListener('pointerup',e=>{if(e.pointerId!==active)return;active=null;shots().push({x:preview.x,y:preview.y,done:false,t:Date.now()});preview=null;save();render()});
-svg.addEventListener('pointercancel',e=>{if(e.pointerId!==active)return;active=null;preview=null;render()});
-$('dist').addEventListener('click',e=>{const d=+e.target.dataset.d;if(d){state.d=d;save();render()}});
+svg.addEventListener('pointermove',e=>{
+  if(touches.has(e.pointerId)){
+    touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pinch&&touches.size===2){const t=two();zoomTo(pinch.z*t.d/pinch.d,pinch.px,pinch.py,t.fx,t.fy);return}
+  }
+  if(e.pointerId!==active)return;const s=at(e);if(!s.out){preview=s;render()}
+});
+function end(e,ok){
+  touches.delete(e.pointerId);if(!touches.size)pinch=null;
+  if(e.pointerId!==active)return;active=null;
+  if(ok&&preview)shots().push({x:preview.x,y:preview.y,done:false,t:Date.now()});
+  preview=null;save();render();
+}
+svg.addEventListener('pointerup',e=>end(e,true));
+svg.addEventListener('pointercancel',e=>end(e,false));
+$('zin').addEventListener('click',()=>step(1.5));
+$('zout').addEventListener('click',()=>step(1/1.5));
+$('zall').addEventListener('click',()=>{reset();render()});
+$('dist').addEventListener('change',e=>{const v=e.target.value;state.d=/^\d+$/.test(v)?+v:v;reset();save();render()});
 $('apply').addEventListener('click',()=>{const l=shots();l[l.length-1].done=true;save();render()});
 $('undo').addEventListener('click',()=>{shots().pop();save();render()});
 let armed=0;
@@ -143,8 +193,8 @@ $('reset').addEventListener('click',()=>{
   clearTimeout(armed);armed=0;b.textContent='Nuova serie';state.series[state.d]=[];delete state.ids[state.d];state.notes[state.d]='';save();render();
 });
 $('copy').addEventListener('click',()=>{
-  const csv=['colpo;distanza_yd;punti;x_click;y_click;correzione;data_ora',
-    ...shots().map((s,i)=>[i+1,state.d,score(s),it(s.x),it(s.y),corrText(s.x,s.y),new Date(s.t).toLocaleString('it-IT')].join(';'))].join('\n');
+  const csv=['colpo;distanza;punti;x_click;y_click;correzione;data_ora',
+    ...shots().map((s,i)=>[i+1,dname(state.d),score(s),it(s.x),it(s.y),corrText(s.x,s.y),new Date(s.t).toLocaleString('it-IT')].join(';'))].join('\n');
   const fail=()=>$('msg').textContent='Copia non riuscita su questo dispositivo.';
   try{navigator.clipboard.writeText(csv).then(()=>$('msg').textContent='Serie copiata: incollala in Numbers o in una nota.',fail)}catch(e){fail()}
 });
@@ -158,12 +208,12 @@ function showArchive(){
   for(const r of list){
     const row=document.createElement('div');row.className='row';
     const sp=document.createElement('span');
-    sp.textContent=new Date(r.t).toLocaleString('it-IT',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})+' · '+r.d+' yd · '+r.shots.length+' colpi'+(r.note?' · '+r.note:'');
+    sp.textContent=new Date(r.t).toLocaleString('it-IT',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})+' · '+dname(r.d)+' · '+r.shots.length+' colpi'+(r.note?' · '+r.note:'');
     const open=document.createElement('button');open.textContent='Apri';
     open.onclick=()=>{
       const cur=state.series[r.d];
-      if(cur.length&&state.ids[r.d]!==r.id&&!open.dataset.ok){open.dataset.ok=1;open.textContent='Sostituire?';say('La serie in corso a '+r.d+' yd verrà sostituita. Salvala prima, oppure tocca ancora.');return}
-      state.d=r.d;state.series[r.d]=r.shots.map(x=>({...x}));state.ids[r.d]=r.id;state.notes[r.d]=r.note||'';save();render();showArchive();
+      if(cur&&cur.length&&state.ids[r.d]!==r.id&&!open.dataset.ok){open.dataset.ok=1;open.textContent='Sostituire?';say('La serie in corso a '+dname(r.d)+' verrà sostituita. Salvala prima, oppure tocca ancora.');return}
+      state.d=r.d;reset();state.series[r.d]=r.shots.map(x=>({...x}));state.ids[r.d]=r.id;state.notes[r.d]=r.note||'';save();render();showArchive();
     };
     row.append(sp,open);box.append(row);
   }
@@ -178,8 +228,8 @@ $('store').addEventListener('click',()=>{
   say('Serie salvata su questo iPad.');save();showArchive();
 });
 function csvAll(){
-  const list=allSeries(),out=['serie;distanza_yd;note;colpo;x_click;y_click;correzione;click_dati'];
-  for(const r of list)r.shots.forEach((s,i)=>out.push([new Date(r.t).toLocaleString('it-IT'),r.d,String(r.note||'').replace(/[;\n]/g,' '),i+1,it(s.x),it(s.y),corrText(s.x,s.y),s.done?'si':'no'].join(';')));
+  const list=allSeries(),out=['serie;distanza;note;colpo;x_click;y_click;correzione;click_dati'];
+  for(const r of list)r.shots.forEach((s,i)=>out.push([new Date(r.t).toLocaleString('it-IT'),dname(r.d),String(r.note||'').replace(/[;\n]/g,' '),i+1,it(s.x),it(s.y),corrText(s.x,s.y),s.done?'si':'no'].join(';')));
   return out.join('\n');
 }
 $('export').addEventListener('click',async()=>{
